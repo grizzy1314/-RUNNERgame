@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Endless Runner</title>
+  <style>
+    :root {
+      --bg: #0f172a;      /* slate-900 */
+      --fg: #e2e8f0;      /* slate-200 */
+      --accent: #38bdf8;  /* sky-400 */
+      --ground: #334155;  /* slate-700 */
+      --player: #22c55e;  /* green-500 */
+      --obstacle: #f43f5e;/* rose-500 */
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(180deg, #0b1225 0%, var(--bg) 60%);
+      color: var(--fg);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    }
+    .wrap {
+      width: min(720px, 95vw);
+    }
+    header {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    h1 {
+      font-size: clamp(1.2rem, 3vw, 1.6rem);
+      margin: 6px 0;
+      color: var(--accent);
+    }
+    .controls {
+      font-size: 0.95rem;
+      opacity: 0.9;
+    }
+    .hud {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin: 8px 0 12px;
+    }
+    .btn {
+      background: var(--accent);
+      color: #06101f;
+      border: none;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(56, 189, 248, 0.25);
+    }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .panel {
+      display: flex; gap: 12px; align-items: center;
+      font-weight: 600;
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background:
+        linear-gradient(180deg, rgba(56,189,248,0.15), rgba(56,189,248,0.05)),
+        radial-gradient(1200px 400px at 10% 0%, rgba(34,197,94,0.15), transparent 70%),
+        #0f172a;
+      border: 2px solid #1f2937;
+      border-radius: 12px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.45), inset 0 0 40px rgba(255,255,255,0.03);
+      touch-action: manipulation;
+      cursor: crosshair;
+    }
+    footer {
+      margin-top: 10px; text-align: center; font-size: 0.85rem; opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Endless Runner</h1>
+      <div class="controls">Press <b>Space</b> or <b>Tap</b> to jump. Avoid obstacles. Good luck!</div>
+    </header>
+
+    <div class="hud">
+      <div class="panel">
+        <span>Score: <span id="score">0</span></span>
+        <span>Best: <span id="best">0</span></span>
+        <span>Speed: <span id="speed">1.0x</span></span>
+      </div>
+      <button id="startBtn" class="btn">Start / Restart</button>
+    </div>
+
+    <canvas id="game" width="960" height="540" aria-label="Endless Runner"></canvas>
+
+    <footer>
+      Tip: Hold jump (Space) a little longer for a higher leap. Timing matters!
+    </footer>
+  </div>
+
+  <script>
+    // Canvas setup
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    // HUD
+    const scoreEl = document.getElementById('score');
+    const bestEl = document.getElementById('best');
+    const speedEl = document.getElementById('speed');
+    const startBtn = document.getElementById('startBtn');
+
+    // Game constants
+    const GROUND_Y = canvas.height - 80;
+    const GRAVITY = 0.7;
+    const JUMP_VEL = -12.5;
+    const PLAYER = { x: 120, y: GROUND_Y, w: 36, h: 48, vy: 0, onGround: true };
+    let obstacles = [];
+    let particles = [];
+    let running = false;
+    let gameOver = false;
+    let score = 0;
+    let best = Number(localStorage.getItem('runner-best') || 0);
+    let speed = 6; // base obstacle speed
+    let spawnTimer = 0;
+
+    bestEl.textContent = best;
+
+    // Utility
+    const rand = (min, max) => Math.random() * (max - min) + min;
+    const chance = p => Math.random() < p;
+
+    // Input: keyboard + touch
+    const jump = () => {
+      if (!running || gameOver) return;
+      if (PLAYER.onGround) {
+        PLAYER.vy = JUMP_VEL;
+        PLAYER.onGround = false;
+        // jump particles
+        for (let i = 0; i < 10; i++) {
+          particles.push({
+            x: PLAYER.x + PLAYER.w/2,
+            y: PLAYER.y + PLAYER.h,
+            vx: rand(-2, 2),
+            vy: rand(-4, -1),
+            life: rand(20, 40),
+            color: 'rgba(34,197,94,0.9)'
+          });
+        }
+      }
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'Space') { e.preventDefault(); jump(); }
+    });
+    canvas.addEventListener('pointerdown', jump);
+
+    // Start/Restart
+    startBtn.addEventListener('click', () => {
+      reset();
+      running = true;
+      gameOver = false;
+      loop();
+    });
+
+    function reset() {
+      obstacles = [];
+      particles = [];
+      score = 0;
+      speed = 6;
+      spawnTimer = 0;
+      PLAYER.x = 120;
+      PLAYER.y = GROUND_Y - PLAYER.h;
+      PLAYER.vy = 0;
+      PLAYER.onGround = true;
+      scoreEl.textContent = '0';
+      speedEl.textContent = '1.0x';
+    }
+
+    // Obstacle factory
+    function spawnObstacle() {
+      const type = chance(0.6) ? 'block' : 'tall';
+      const w = type === 'block' ? rand(26, 40) : rand(18, 26);
+      const h = type === 'block' ? rand(26, 40) : rand(60, 110);
+      obstacles.push({
+        x: canvas.width + rand(0, 60),
+        y: GROUND_Y - h,
+        w, h,
+        vx: speed + rand(0, 1.5),
+        color: type === 'block' ? '#f43f5e' : '#fb7185'
+      });
+    }
+
+    // Collision
+    function intersects(a, b) {
+      return !(a.x + a.w < b.x || a.x > b.x + b.w || a.y + a.h < b.y || a.y > b.y + b.h);
+    }
+
+    // Game loop
+    let last = 0;
+    function loop(ts = 0) {
+      if (!running) return;
+      const dt = (ts - last) / 16.666; // normalize by ~60fps
+      last = ts;
+      update(dt);
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    function update(dt) {
+      // Gravity
+      PLAYER.vy += GRAVITY * dt;
+      PLAYER.y += PLAYER.vy * dt;
+
+      // Ground clamp
+      if (PLAYER.y + PLAYER.h >= GROUND_Y) {
+        PLAYER.y = GROUND_Y - PLAYER.h;
+        PLAYER.vy = 0;
+        PLAYER.onGround = true;
+      }
+
+      // Spawn obstacles
+      spawnTimer -= dt;
+      if (spawnTimer <= 0) {
+        spawnObstacle();
+        spawnTimer = rand(40 / (speed/6), 70 / (speed/6)); // scale with speed
+      }
+
+      // Move obstacles
+      for (let o of obstacles) {
+        o.x -= o.vx * dt;
+      }
+      // Remove off-screen and add score
+      obstacles = obstacles.filter(o => {
+        const off = o.x + o.w < 0;
+        if (off) {
+          score += 1;
+          scoreEl.textContent = score;
+          // difficulty curve
+          if (score % 5 === 0) {
+            speed = Math.min(12, speed + 0.6);
+            speedEl.textContent = (speed/6).toFixed(1) + 'x';
+          }
+        }
+        return !off;
+      });
+
+      // Particles
+      particles = particles.filter(p => {
+        p.life -= dt * 2;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 0.3 * dt;
+        return p.life > 0;
+      });
+
+      // Collision check
+      for (let o of obstacles) {
+        if (intersects(
+          {x: PLAYER.x, y: PLAYER.y, w: PLAYER.w, h: PLAYER.h},
+          {x: o.x, y: o.y, w: o.w, h: o.h}
+        )) {
+          endGame();
+          break;
+        }
+      }
+    }
+
+    function endGame() {
+      gameOver = true;
+      running = false;
+      best = Math.max(best, score);
+      localStorage.setItem('runner-best', best);
+      bestEl.textContent = best;
+
+      // flash effect
+      ctx.save();
+      ctx.fillStyle = 'rgba(244,63,94,0.4)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+
+      // message
+      setTimeout(() => {
+        draw(); // ensure last frame drawn
+        ctx.save();
+        ctx.fillStyle = 'rgba(15,23,42,0.75)';
+        ctx.fillRect(canvas.width*0.15, canvas.height*0.3, canvas.width*0.7, canvas.height*0.4);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(canvas.width*0.15, canvas.height*0.3, canvas.width*0.7, canvas.height*0.4);
+        ctx.fillStyle = '#e2e8f0';
+        ctx.textAlign = 'center';
+        ctx.font = '700 28px system-ui';
+        ctx.fillText('Game Over', canvas.width/2, canvas.height*0.45);
+        ctx.font = '500 20px system-ui';
+        ctx.fillText(`Score: ${score}   Best: ${best}`, canvas.width/2, canvas.height*0.52);
+        ctx.font = '500 16px system-ui';
+        ctx.fillText('Press Start / Restart to play again', canvas.width/2, canvas.height*0.60);
+        ctx.restore();
+      }, 50);
+    }
+
+    // Drawing
+    function draw() {
+      // Clear
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Background parallax hills
+      drawHills();
+
+      // Ground
+      ctx.fillStyle = '#0b1225';
+      ctx.fillRect(0, GROUND_Y, canvas.width, canvas.height - GROUND_Y);
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--ground');
+      ctx.fillRect(0, GROUND_Y, canvas.width, 14);
+
+      // Player
+      ctx.save();
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--player');
+      ctx.fillRect(PLAYER.x, PLAYER.y, PLAYER.w, PLAYER.h);
+      // face
+      ctx.fillStyle = '#052e1b';
+      ctx.fillRect(PLAYER.x + 6, PLAYER.y + 12, 6, 6);
+      ctx.fillRect(PLAYER.x + PLAYER.w - 12, PLAYER.y + 12, 6, 6);
+      ctx.restore();
+
+      // Obstacles
+      for (let o of obstacles) {
+        ctx.fillStyle = o.color;
+        ctx.fillRect(o.x, o.y, o.w, o.h);
+      }
+
+      // Particles
+      for (let p of particles) {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, 3, 3);
+      }
+
+      // Clouds
+      drawClouds();
+    }
+
+    function drawHills() {
+      ctx.save();
+      const baseY = GROUND_Y - 60;
+      ctx.fillStyle = 'rgba(34,197,94,0.15)';
+      ctx.beginPath();
+      ctx.moveTo(0, baseY);
+      for (let x = 0; x <= canvas.width; x += 8) {
+        const y = baseY - Math.sin((x + performance.now()*0.0002) * 0.01) * 6;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(canvas.width, canvas.height);
+      ctx.lineTo(0, canvas.height);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawClouds() {
+      ctx.save();
+      ctx.fillStyle = 'rgba(226,232,240,0.12)';
+      const t = performance.now() * 0.00004;
+      for (let i = 0; i < 5; i++) {
+        const w = 140 + i*10;
+        const h = 28 + i*3;
+        const x = (canvas.width + (i*210) - (t* (40 + i*10))) % (canvas.width + 220) - 220;
+        const y = 80 + i*22;
+        roundedRect(x, y, w, h, 16);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    function roundedRect(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    // Fit canvas to device pixel ratio for crispness
+    function fitCanvas() {
+      const rect = canvas.getBoundingClientRect();
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+    }
+    window.addEventListener('resize', () => { fitCanvas(); draw(); });
+    fitCanvas();
+    // Initial draw
+    draw();
+  </script>
+</body>
+</html>
